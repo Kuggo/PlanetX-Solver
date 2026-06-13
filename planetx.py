@@ -1,52 +1,14 @@
 import math
 
-from clingo import *
+from clingo import Control
 import time
 
-
-class WinGuess:
-    def __init__(self, sector, before, after):
-        self.sector = sector
-        self.before = before
-        self.after = after
-        self.before_sec = sector-1 if sector > 1  else 18
-        self.after_sec =  sector+1 if sector < 18 else 1
-        return
-
-    def __eq__(self, other):
-        return self.sector == other.sector and self.before == other.before and self.after == other.after
-
-    def __hash__(self):
-        return hash((self.sector, self.before, self.after))
-
-    @staticmethod
-    def from_symbol(sym):
-        return WinGuess(sym.arguments[0].number, sym.arguments[1].string, sym.arguments[2].string)
-
-    def __repr__(self):
-        return (f"S{str(self.before_sec).zfill(2)}:{self.before}, "
-                f"S{str(self.sector).zfill(2)}:planetx, "
-                f"S{str(self.after_sec).zfill(2)}:{self.after}")
-
-
-class BoardState:
-    def __init__(self, symbols):
-        self.sectors = [""] * 19
-        for sym in symbols:
-            if sym.name == "at":
-                self.sectors[sym.arguments[0].number] = sym.arguments[1].string
-            elif sym.name == "win_guess":
-                self.win_guess = WinGuess.from_symbol(sym)
-        return
-
-    def iter_sectors(self):
-        return enumerate(self.sectors[1:], start=1)
-
+from board_generator import WinGuess, BoardState
 
 SectorStats = dict[int, dict[str, float]]
 
 
-def possible_models(facts) -> list[BoardState]:
+def possible_models(facts) -> list[BoardState] | None:
     start = time.time()
     ctl = Control()
     ctl.configuration.solve.models = 0
@@ -154,18 +116,20 @@ def best_theory_guesses(sectors, sectors_revealed, sectors_with_theory_before, t
             theories[(sec_n, planet)] = round(cost, ndigits=2)
 
     sorted_theories = sorted(theories.items(), key=lambda x: x[1], reverse=True)
-    return sorted_theories, theories
+    return sorted_theories
 
 
 def main(facts, sectors_revealed, sectors_with_theory_before):
     ### Generating all possible board states
     states = possible_models(facts)
+    if states is None:
+        return
 
     ### Calculating stats
     start = time.time()
     sectors = calculate_stats(states)
     sorted_guesses = best_final_guesses(states)
-    sorted_theories, theory_values = best_theory_guesses(sectors, sectors_revealed, sectors_with_theory_before)
+    sorted_theories = best_theory_guesses(sectors, sectors_revealed, sectors_with_theory_before)
     best_targets = best_target_sectors(sectors, sectors_revealed)
     print(f"Statistics collected in {time.time() - start:.2f} seconds.\n")
 
@@ -179,9 +143,11 @@ def main(facts, sectors_revealed, sectors_with_theory_before):
 
     print("Best Theories:")
     for (sec_n, planet), entropy in sorted_theories[:TOP_N]:
-        if entropy > 0:
-            print(f"  Sector {str(sec_n).zfill(2)}: {planet} -> {entropy} utility ({sectors[sec_n][planet] * 100:.2f}%)")
-    if len(sorted_guesses) > TOP_N: print("  ...")
+        print(f"  Sector {str(sec_n).zfill(2)}: {planet} -> {entropy} utility ({sectors[sec_n][planet] * 100:.2f}%)")
+        if entropy <= 0:
+            if len(sorted_theories) <= TOP_N: print("  ...")
+            break
+    if len(sorted_theories) > TOP_N: print("  ...")
     print()
 
     print("Best Target Sectors:")
@@ -197,7 +163,7 @@ def main(facts, sectors_revealed, sectors_with_theory_before):
     return
 
 
-sectors_revealed = [7,8]
+sectors_revealed = []
 sectors_with_theory_before = []
 
 # HOW TO ENCODE IN CLINGO
@@ -219,17 +185,17 @@ target(7, commet).
 
 :- not adjacent(commet, dwarf).
 
-sweep(1, 7, dwarf, 3).
+%sweep(1, 7, dwarf, 3).
 
-target(8, dwarf).
+%target(8, dwarf).
 
-:- within_n(cloud, cloud, 5).
+%:- within_n(cloud, cloud, 5).
 
-:- within_n(planetx, asteroid, 2).
+%:- within_n(planetx, asteroid, 2).
 
-within(planetx, cloud, 2).
+%within(planetx, cloud, 2).
 
-:- not within_n(cloud, asteroid, 3).
+%:- not within_n(cloud, asteroid, 3).
 
 """
 

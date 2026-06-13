@@ -75,9 +75,6 @@ win_guess(S1, OL, OU) :- at(S1, planetx), at(S2, OL), at(S3, OU), ccw(S1, 1, S2)
 
 adjacent(O1, O2) :- at(S1, O1), at(S2, O2), adjacent_sector(S1, S2).
 
-%within2(O1, O2) :- at(S1, O1), at(S2, O2), adjacent_sector(S1, S), adjacent_sector(S, S2), S1 != S2.
-%within2(O1, O2) :- adjacent(O1, O2).
-
 within_n(O1, O2, N) :- at(S1, O1), at(S2, O2), cw(S1, DIST, S2),  DIST = 1..N, N = 1..n_sectors/2.
 within_n(O1, O2, N) :- at(S1, O1), at(S2, O2), ccw(S1, DIST, S2), DIST = 1..N, N = 1..n_sectors/2.
 
@@ -85,7 +82,9 @@ opposite(O1, O2) :- at(S1, O1), at(S2, O2), opposite_sector(S1, S2).
 
 #defined target/2.
 at(S, O) :- target(S, O), O != planetx. 
-at(S, empty) :- target(S, planetx).
+at(S, planetx) :- target(S, empty).
+
+asteroids_together :- at(S1, asteroid), at(S2, asteroid), at(S3, asteroid), cw(S1, 1, S2), cw(S2, 1, S3).
 
 
 

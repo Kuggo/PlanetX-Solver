@@ -1,3 +1,5 @@
+import math
+
 from clingo import *
 import time
 
@@ -27,7 +29,24 @@ class WinGuess:
                 f"S{str(self.after_sec).zfill(2)}:{self.after}")
 
 
-def possible_models(facts):
+class BoardState:
+    def __init__(self, symbols):
+        self.sectors = [""] * 19
+        for sym in symbols:
+            if sym.name == "at":
+                self.sectors[sym.arguments[0].number] = sym.arguments[1].string
+            elif sym.name == "win_guess":
+                self.win_guess = WinGuess.from_symbol(sym)
+        return
+
+    def iter_sectors(self):
+        return enumerate(self.sectors[1:], start=1)
+
+
+SectorStats = dict[int, dict[str, float]]
+
+
+def possible_models(facts) -> list[BoardState]:
     start = time.time()
     ctl = Control()
     ctl.configuration.solve.models = 0
@@ -35,10 +54,11 @@ def possible_models(facts):
     ctl.add(facts)
     ctl.ground()
 
-    models = []
     with ctl.solve(yield_=True) as handle:
-        for model in handle:
-            models.append(model.symbols(shown=True))
+        models = [
+            BoardState(model.symbols(shown=True))
+            for model in handle
+        ]
 
     print(f"{len(models)} models found in {time.time() - start:.2f} seconds.")
 
@@ -47,7 +67,7 @@ def possible_models(facts):
     return models
 
 
-def calculate_stats(models):
+def calculate_stats(states: list[BoardState]) -> SectorStats:
     sectors = {
         i: {
             "planetx": 0,
@@ -59,27 +79,27 @@ def calculate_stats(models):
         }
         for i in range(1, 18 + 1)
     }
-    win_guesses = []
-    for model in models:
-        for sym in model:
-            if sym.name == "at":
-                sector = sectors[sym.arguments[0].number]
-                sector[sym.arguments[1].string] += 1
-            elif sym.name == "win_guess":
-                win_guesses.append(WinGuess.from_symbol(sym))
+
+    for state in states:
+        for sec_n, planet in state.iter_sectors():
+            sectors[sec_n][planet] += 1
 
     for n, sector in sectors.items():
         for planet, freq in sector.items():
-            sector[planet] = freq / len(models)
+            sector[planet] = freq / len(states)
 
     best_per_sector = {
         sec_n: max(sec, key=sec.get, default='')
         for sec_n, sec in sectors.items()
     }
-    return sectors, win_guesses
+    return sectors
 
 
-def best_final_guesses(win_guesses):
+def best_final_guesses(states: list[BoardState]):
+    win_guesses = [
+        state.win_guess
+        for state in states
+    ]
     d = {}
     for g in win_guesses:
         if g not in d:
@@ -93,12 +113,27 @@ def best_final_guesses(win_guesses):
     return sorted_win_guesses
 
 
-def best_target_sector(sectors):
-    # suggest the sector for the target with the most expected information gain
-    return
+def best_target_sectors(sectors: SectorStats, sectors_revealed):
+    targets = {}
+    for sec_n, sector in sectors.items():
+        if sec_n in sectors_revealed:
+            continue
+
+        freqs = sector.copy()
+        freqs["empty"] += freqs["planetx"]
+        del freqs["planetx"]
+
+        entropy = -sum(
+            freq * math.log2(freq)
+            for planet, freq in freqs.items() if freq > 0
+        )
+        targets[sec_n] = entropy
+
+    sorted_targets = sorted(targets.items(), key=lambda x: x[1], reverse=True)
+    return sorted_targets
 
 
-def best_theory_guesses(sectors, turn_cost=2):
+def best_theory_guesses(sectors, sectors_revealed, sectors_with_theory_before, turn_cost=2):
     # suggest the best theories (not chance, but expected value based on reward, 1st and with penalty cost too)
     rewards = {
         "dwarf": 2,
@@ -109,10 +144,12 @@ def best_theory_guesses(sectors, turn_cost=2):
 
     theories = {}
     for sec_n, sec in sectors.items():
+        if sec_n in sectors_revealed:
+            continue
         for planet, prob in sec.items():
             if planet not in rewards:
                 continue
-            reward = rewards[planet] + 0    # TODO add the first guess bonus
+            reward = rewards[planet] + (0 if sec_n in sectors_with_theory_before else 1 )
             cost = prob * reward - (1 - prob) * turn_cost
             theories[(sec_n, planet)] = round(cost, ndigits=2)
 
@@ -120,70 +157,81 @@ def best_theory_guesses(sectors, turn_cost=2):
     return sorted_theories, theories
 
 
-def main(facts):
+def main(facts, sectors_revealed, sectors_with_theory_before):
     ### Generating all possible board states
-    models = possible_models(facts)
+    states = possible_models(facts)
 
     ### Calculating stats
     start = time.time()
-    sectors, win_guesses = calculate_stats(models)
-    sorted_guesses = best_final_guesses(win_guesses)
-    sorted_theories, theory_values = best_theory_guesses(sectors)
+    sectors = calculate_stats(states)
+    sorted_guesses = best_final_guesses(states)
+    sorted_theories, theory_values = best_theory_guesses(sectors, sectors_revealed, sectors_with_theory_before)
+    best_targets = best_target_sectors(sectors, sectors_revealed)
     print(f"Statistics collected in {time.time() - start:.2f} seconds.\n")
 
     ### Displaying
 
-    #for sec_n in range(1, 18+1):
-    #    print(sec_n, sectors[sec_n])
     import pandas as pd
     df = round(pd.DataFrame(sectors)*100, ndigits=2)
     print(df.to_string(), "\n")
 
-    #print("Best Theory per sector:")
-    #for sec_n, planet in best_per_sector.items():
-    #    print(f"  {sec_n}: {planet} ({sectors[sec_n][planet]:.2f}%)")
+    TOP_N = 10
+
     print("Best Theories:")
-    for (sec_n, planet), cost in sorted_theories[:10]:
-        print(f"  {sec_n}: {planet} -> {cost} utility ({sectors[sec_n][planet]*100:.2f}%)")
+    for (sec_n, planet), entropy in sorted_theories[:TOP_N]:
+        if entropy > 0:
+            print(f"  Sector {str(sec_n).zfill(2)}: {planet} -> {entropy} utility ({sectors[sec_n][planet] * 100:.2f}%)")
+    if len(sorted_guesses) > TOP_N: print("  ...")
+    print()
+
+    print("Best Target Sectors:")
+    for sec_n, entropy in best_targets[:TOP_N]:
+        print(f"  Sector {str(sec_n).zfill(2)}: {entropy:.2f} bits")
+    if len(sorted_guesses) > TOP_N: print("  ...")
     print()
 
     print("Best final guesses:")
-    for g, prob in sorted_guesses[:5]:
+    for g, prob in sorted_guesses[:TOP_N]:
         print(f"  {g} ({100*prob:.2f}%)")
-    if len(sorted_guesses) > 5: print("  ...")
+    if len(sorted_guesses) > TOP_N: print("  ...")
     return
 
 
+sectors_revealed = [7,8]
+sectors_with_theory_before = []
+
+# HOW TO ENCODE IN CLINGO
+# These two can be facts: sweep(S1, S2, PLANET, NUMBER) target(SECTOR, PLANET)
+#
+# The rest needs to be encoded in constraints:
+# - :-      predicate(<args>) -> for all <args>: predicate(<args>) = false
+# - :- not  predicate(<args>) -> for all <args>: predicate(<args>) = true
+
 facts = """
-target(7, dwarf).
+% all asteroids are in consecutive sectors
+:- not asteroids_together.
 
-:- not opposite(asteroid, asteroid).
+target(7, commet).
 
-sweep(6, 12, dwarf, 4).
+:- opposite(cloud, commet).
 
-:- opposite(planetx, dwarf).
-
-:- not within_n(cloud, cloud, 5).
-
-sweep(11, 17, cloud, 0).
+:- within_n(asteroid, dwarf, 4).
 
 :- not adjacent(commet, dwarf).
 
-sweep(13, 1, asteroid, 2).
+sweep(1, 7, dwarf, 3).
 
-at(12, dwarf).
-at(11, dwarf).
-at(8, dwarf).
-at(7, dwarf).
+target(8, dwarf).
 
-%target(15, empty).
+:- within_n(cloud, cloud, 5).
 
-%at(13, commet).
+:- within_n(planetx, asteroid, 2).
 
-%:- within_n(planetx, asteroid, 2).
+within(planetx, cloud, 2).
 
-%:- adjacent(commet, cloud).
+:- not within_n(cloud, asteroid, 3).
+
 """
 
 if __name__ == '__main__':
-    main(facts)
+    main(facts, sectors_revealed, sectors_with_theory_before)

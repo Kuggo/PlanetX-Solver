@@ -1,10 +1,10 @@
 #const n_sectors = 18.
 #const dwarf = "dwarf". #const empty = "empty". #const planetx = "planetx".
-#const asteroid = "asteroid". #const commet = "commet". #const cloud = "cloud".
+#const asteroid = "asteroid". #const comet = "comet". #const cloud = "cloud".
 
 sector(1..n_sectors).
-option(dwarf; empty; planetx; asteroid; commet; cloud).
-commet_location(1;2;3;5;7;11;13;17).
+option(dwarf; empty; planetx; asteroid; comet; cloud).
+comet_location(1;2;3;5;7;11;13;17).
 
 % utils
 cw(S, 0, S) :- sector(S).
@@ -21,13 +21,13 @@ opposite_sector(X, X + n_sectors/2) :- sector(X), X <= n_sectors/2.
 opposite_sector(X,Y) :- opposite_sector(Y, X).
 
 % Placements
-1{ at(S, O) : option(O) }1 :- sector(S), commet_location(S).
-1{ at(S, O) : option(O), O != commet }1 :- sector(S), not commet_location(S).
+1{ at(S, O) : option(O) }1 :- sector(S), comet_location(S).
+1{ at(S, O) : option(O), O != comet }1 :- sector(S), not comet_location(S).
 
 % Cardinality 
 1{at(S, planetx)  : sector(S)}1.
 2{at(S, cloud)    : sector(S)}2.
-2{at(S, commet)   : sector(S)}2.
+2{at(S, comet)   : sector(S)}2.
 4{at(S, asteroid) : sector(S)}4.
 4{at(S, dwarf)    : sector(S)}4.
 5{at(S, empty)    : sector(S)}5.

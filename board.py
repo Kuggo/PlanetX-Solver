@@ -1,5 +1,8 @@
+import json
+import os
 import random
 import time
+from enum import IntEnum
 from clingo import Control
 
 
@@ -28,12 +31,26 @@ class WinGuess:
 
     @staticmethod
     def from_symbol(sym):
-        return WinGuess(sym.arguments[0].number, sym.arguments[1].string, sym.arguments[2].string)
+        # symbols from clingo carry strings for planet names
+        return WinGuess(sym.arguments[0].number, Planet.from_str(sym.arguments[1].string), Planet.from_str(sym.arguments[2].string))
+
+    def to_dict(self):
+        return [self.sector, int(self.before), int(self.after)]
+
+    @staticmethod
+    def from_dict(d):
+        if d is None:
+            return None
+        # support old format where before/after might be strings
+        sector, before, after = d
+        before = Planet(before)
+        after = Planet(after)
+        return WinGuess(sector, before, after)
 
     def __repr__(self):
-        return (f"S{str(self.before_sec).zfill(2)}:{self.before}, "
+        return (f"S{str(self.before_sec).zfill(2)}:{str(self.before)}, "
                 f"S{str(self.sector).zfill(2)}:planetx, "
-                f"S{str(self.after_sec).zfill(2)}:{self.after}")
+                f"S{str(self.after_sec).zfill(2)}:{str(self.after)}")
 
 
 class BoardState:
@@ -42,15 +59,30 @@ class BoardState:
         self.win_guess = win_guess
         return
 
+    def to_dict(self):
+        return {
+            "sectors": [int(p) for p in self.sectors],
+            "win_guess": self.win_guess.to_dict() if self.win_guess else None
+        }
+
+    def to_json(self):
+        return json.dumps(self.to_dict(), sort_keys=True, indent=4)
+
+    @staticmethod
+    def from_dict(d):
+        sectors = tuple(Planet(e) for e in d["sectors"])
+        win_guess = WinGuess.from_dict(d.get("win_guess")) if d.get("win_guess") is not None else None
+        return BoardState(sectors, win_guess)
+
     @staticmethod
     def from_symbols(symbols):
-        sectors = [""] * 18
+        sectors = [Planet.EMPTY] * 18
         win_guess = None
         for sym in symbols:
             name = sym.name
             if name == "at":
                 args = sym.arguments
-                sectors[args[0].number - 1] = args[1].string
+                sectors[args[0].number - 1] = Planet.from_str(args[1].string)
             elif name == "win_guess":
                 win_guess = WinGuess.from_symbol(sym)
         return BoardState(tuple(sectors), win_guess)
@@ -65,10 +97,37 @@ class BoardState:
         return BoardState(sectors, win_guess)
 
     def __repr__(self):
-        return "\n".join(f"S{str(sec_n).zfill(2)}: {planet}" for sec_n, planet in self.iter_sectors())
+        return "\n".join(f"S{str(sec_n).zfill(2)}: {str(planet)}" for sec_n, planet in self.iter_sectors())
 
     def iter_sectors(self):
         return enumerate(self.sectors, start=1)
+
+
+class Planet(IntEnum):
+    EMPTY = 0
+    DWARF = 1
+    CLOUD = 2
+    ASTEROID = 3
+    COMET = 4
+    PLANETX = 5
+
+    @staticmethod
+    def from_str(s):
+        STR_TO_PLANET = {
+            "empty": Planet.EMPTY,
+            "dwarf": Planet.DWARF,
+            "cloud": Planet.CLOUD,
+            "asteroid": Planet.ASTEROID,
+            "comet": Planet.COMET,
+            "planetx": Planet.PLANETX,
+        }
+        s = s.lower()
+        if s in STR_TO_PLANET:
+            return STR_TO_PLANET[s]
+        raise ValueError(f"Unknown planet string: {s}")
+
+    def __str__(self):
+        return self.name.lower()
 
 
 def generate_board(seed=None) -> BoardState:
@@ -96,29 +155,40 @@ def generate_board(seed=None) -> BoardState:
     raise ValueError("No solution found")
 
 
-def filter_boards(boards, condition):
-    return [board for board in boards if condition(board)]
+def get_all_board_states(file_name="board_states.json"):
+    if os.path.exists(file_name):
+        with open(file_name) as f:
+            data = json.load(f)
+        # convert dicts back to BoardState objects
+        models = [BoardState.from_dict(d) for d in data]
+    else:
+        ctl = Control()
+        ctl.configuration.solve.models = 0
+        ctl.load("planetx.lp")
+        ctl.add("at(1, planetx).")
+        ctl.ground()
 
+        with ctl.solve(yield_=True) as handle:
+            models = [
+                BoardState.from_symbols(model.symbols(shown=True))
+                for model in handle
+            ]
+        # write a single JSON array containing all board dicts
+        with open(file_name, "w") as f:
+            json.dump([m.to_dict() for m in models], f, sort_keys=True, indent=4)
 
-def get_all_board_states():
-    ctl = Control()
-    ctl.configuration.solve.models = 0
-    ctl.load("planetx.lp")
-    ctl.add("at(1, planetx).")
-    ctl.ground()
-
-    with ctl.solve(yield_=True) as handle:
-        models = [
-            BoardState.from_symbols(model.symbols(shown=True))
-            for model in handle
-        ]
-        models = [
-            model.rotate_n_sectors_cw(i)
-            for model in models
-            for i in range(18)
-        ]
-
+    # expand the models for all rotations
+    models = [
+        model.rotate_n_sectors_cw(i)
+        for model in models
+        for i in range(18)
+    ]
     return models
+
+
+def filter_boards(boards, conditions):
+    return [board for board in boards if all(c(board) for c in conditions)]
+
 
 
 def main():
@@ -126,13 +196,6 @@ def main():
     b = generate_board()
     print(b)
     print(f"Board generated in {time.time() - start:.2f} seconds.")
-
-    start = time.time()
-    b = get_all_board_states()
-    # start = time.time()
-    # b = filter_boards(b, lambda board: board.sectors[0]=="cloud")
-    print(len(b))
-    print(f"All boards in {time.time() - start:.2f} seconds.")
     return
 
 

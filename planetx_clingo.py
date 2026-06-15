@@ -1,6 +1,7 @@
 from clingo import Control
 import time
 
+from board import Planet
 from stats_aid import BoardState, calculate_stats, best_final_guesses, best_target_sectors, best_theory_guesses
 
 
@@ -43,6 +44,7 @@ def main(top_n = 10):
 
     import pandas as pd
     df = round(pd.DataFrame(sectors)*100, ndigits=2)
+    df = df.rename(index={ p: str(p) for p in Planet })
     print(df.to_string(), "\n")
 
     print("Best Theories:")

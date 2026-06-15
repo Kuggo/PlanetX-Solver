@@ -1,19 +1,20 @@
 import math
-from board import BoardState
+from board import BoardState, Planet
 
 
-SectorStats = dict[int, dict[str, float]]
+SectorStats = dict[int, dict[Planet, float]]
 
 
 def calculate_stats(states: list[BoardState]) -> SectorStats:
+    # inner dict keyed by Planet enum for efficiency and compactness
     sectors = {
         i: {
-            "planetx": 0.0,
-            "dwarf": 0.0,
-            "empty": 0.0,
-            "asteroid": 0.0,
-            "comet": 0.0,
-            "cloud": 0.0
+            Planet.PLANETX: 0.0,
+            Planet.DWARF: 0.0,
+            Planet.EMPTY: 0.0,
+            Planet.ASTEROID: 0.0,
+            Planet.COMET: 0.0,
+            Planet.CLOUD: 0.0,
         }
         for i in range(1, 18 + 1)
     }
@@ -23,28 +24,19 @@ def calculate_stats(states: list[BoardState]) -> SectorStats:
             sectors[sec_n][planet] += 1
 
     for n, sector in sectors.items():
-        for planet, freq in sector.items():
+        for planet, freq in list(sector.items()):
             sector[planet] = freq / len(states)
 
-    best_per_sector = {
-        sec_n: max(sec, key=sec.get, default='')
-        for sec_n, sec in sectors.items()
-    }
     return sectors
 
 
 def best_final_guesses(states: list[BoardState]):
-    win_guesses = [
-        state.win_guess
-        for state in states
-    ]
+    win_guesses = [state.win_guess for state in states]
     d = {}
     for g in win_guesses:
-        if g not in d:
-            d[g] = 0
-        d[g] += 1
+        d[g] = d.get(g, 0) + 1
 
-    for pair, count in d.items():
+    for pair in list(d.keys()):
         d[pair] = round(d[pair] / len(win_guesses), ndigits=2)
 
     sorted_win_guesses = sorted(d.items(), key=lambda x: x[1], reverse=True)
@@ -58,8 +50,10 @@ def best_target_sectors(sectors: SectorStats, sectors_revealed):
             continue
 
         freqs = sector.copy()
-        freqs["empty"] += freqs["planetx"]
-        del freqs["planetx"]
+        # treat planetx as empty for targeting
+        freqs[Planet.EMPTY] = freqs.get(Planet.EMPTY, 0) + freqs.get(Planet.PLANETX, 0)
+        if Planet.PLANETX in freqs:
+            del freqs[Planet.PLANETX]
 
         entropy = -sum(
             freq * math.log2(freq)
@@ -72,12 +66,12 @@ def best_target_sectors(sectors: SectorStats, sectors_revealed):
 
 
 def best_theory_guesses(sectors, sectors_revealed, sectors_with_theory_before, turn_cost=2):
-    # suggest the best theories (not chance, but expected value based on reward, 1st and with penalty cost too)
+    # suggest the best theories (expected value based on reward and turn cost)
     rewards = {
-        "dwarf": 2,
-        "asteroid": 2,
-        "comet": 3,
-        "cloud": 4
+        Planet.DWARF: 2,
+        Planet.ASTEROID: 2,
+        Planet.COMET: 3,
+        Planet.CLOUD: 4,
     }
 
     theories = {}
@@ -87,11 +81,10 @@ def best_theory_guesses(sectors, sectors_revealed, sectors_with_theory_before, t
         for planet, prob in sec.items():
             if planet not in rewards:
                 continue
-            reward = rewards[planet] + (0 if sec_n in sectors_with_theory_before else 1 )
+            reward = rewards[planet] + (0 if sec_n in sectors_with_theory_before else 1)
             cost = prob * reward - (1 - prob) * turn_cost
             theories[(sec_n, planet)] = round(cost, ndigits=2)
 
     sorted_theories = sorted(theories.items(), key=lambda x: x[1], reverse=True)
     return sorted_theories
-
 

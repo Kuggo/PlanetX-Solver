@@ -59,6 +59,16 @@ class BoardState:
         self.win_guess = win_guess
         return
 
+    def __eq__(self, other):
+        return self.sectors == other.sectors and self.win_guess == other.win_guess
+
+    def __hash__(self):
+        return hash((self.sectors, self.win_guess))
+
+    @staticmethod
+    def opposite_sector(sector):
+        return (sector-1 + 9) % 18 + 1
+
     def to_dict(self):
         return {
             "sectors": [int(p) for p in self.sectors],
@@ -110,6 +120,12 @@ class Planet(IntEnum):
     ASTEROID = 3
     COMET = 4
     PLANETX = 5
+
+    def appears_as(self, other):
+        """Planet X is seen as empty"""
+        if self == Planet.PLANETX:
+            return other == Planet.EMPTY
+        return self == other
 
     @staticmethod
     def from_str(s):
@@ -184,10 +200,6 @@ def get_all_board_states(file_name="board_states.json"):
         for i in range(18)
     ]
     return models
-
-
-def filter_boards(boards, conditions):
-    return [board for board in boards if all(c(board) for c in conditions)]
 
 
 

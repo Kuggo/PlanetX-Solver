@@ -69,9 +69,9 @@ win_guess(S1, OL, OU) :- at(S1, planetx), at(S2, OL), at(S3, OU), ccw(S1, 1, S2)
 
 % Information encoding
 
-#defined sweep/4.
+#defined survey/4.
 {at(S, PLANET) : cw(S1, SECTOR_WIDTH, S2), cw(S1, N, S), N = 0..SECTOR_WIDTH} = X :- 
-    sweep(S1, S2, PLANET, X).
+    survey(S1, S2, PLANET, X).
 
 adjacent(O1, O2) :- at(S1, O1), at(S2, O2), adjacent_sector(S1, S2).
 
@@ -82,9 +82,18 @@ opposite(O1, O2) :- at(S1, O1), at(S2, O2), opposite_sector(S1, S2).
 
 #defined target/2.
 at(S, O) :- target(S, O), O != planetx. 
-at(S, planetx) :- target(S, empty).
+1{at(S, planetx) ; at(S, empty)}1 :- target(S, empty).
 
-asteroids_together :- at(S1, asteroid), at(S2, asteroid), at(S3, asteroid), cw(S1, 1, S2), cw(S2, 1, S3).
+not_in_band_of(P, S) :- within_n(P, P, D), D > S, S=1..n_sectors/2.
+
+consecutive(asteroid) :- at(S1, asteroid), at(S2, asteroid), at(S3, asteroid), cw(S1, 1, S2), cw(S2, 1, S3).
+consecutive(cloud) :- adjacent(cloud, cloud).
+consecutive(commet) :- adjacent(commet, commet).
+consecutive(empty) :-
+    at(S1, asteroid), at(S2, asteroid), at(S3, asteroid), at(S4, asteroid), at(S5, asteroid),
+    cw(S1, 1, S2), cw(S2, 1, S3), cw(S3, 1, S4), cw(S4, 1, S5).
+% dwarfs cannot be all adjacent, so they are not encoded
+
 
 
 

@@ -5,7 +5,7 @@ from board import Planet
 from stats_aid import BoardState, calculate_stats, best_final_guesses, best_target_sectors, best_theory_guesses
 
 
-def possible_models(facts) -> list[BoardState] | None:
+def possible_models_from_str(facts: str) -> list[BoardState] | None:
     start = time.time()
     ctl = Control()
     ctl.configuration.solve.models = 0
@@ -28,7 +28,7 @@ def possible_models(facts) -> list[BoardState] | None:
 
 def main(top_n = 10):
     ### Generating all possible board states
-    states = possible_models(facts)
+    states = possible_models_from_str(facts)
     if states is None:
         return
 
@@ -81,27 +81,16 @@ sectors_with_theory_before = []
 
 facts = """
 % all asteroids are in consecutive sectors
-:- not asteroids_together.
+%:- not asteroids_together.
 
 target(7, comet).
 
-:- opposite(cloud, comet).
+target(1, empty).
+target(2, empty).
+target(3, empty).
+target(4, empty).
+target(5, comet).
 
-:- within_n(asteroid, dwarf, 4).
-
-:- not adjacent(comet, dwarf).
-
-%sweep(1, 7, dwarf, 3).
-
-%target(8, dwarf).
-
-%:- within_n(cloud, cloud, 5).
-
-%:- within_n(planetx, asteroid, 2).
-
-%within(planetx, cloud, 2).
-
-%:- not within_n(cloud, asteroid, 3).
 
 """
 

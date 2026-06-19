@@ -95,7 +95,5 @@ consecutive(empty) :-
 % dwarfs cannot be all adjacent, so they are not encoded
 
 
-
-
 #show at/2.
 #show win_guess/3.

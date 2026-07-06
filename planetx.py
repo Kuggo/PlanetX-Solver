@@ -33,6 +33,9 @@ class Action:
     def is_valid_state(self, state: BoardState):
         return True
 
+    def cost(self):
+        return 1
+
 
 class Target(Action):
     def __init__(self, sector: int, planet: Planet):
@@ -46,6 +49,9 @@ class Target(Action):
 
     def encode_in_clingo(self) -> str:
         return f"target({self.sector}, {self.planet})."
+
+    def cost(self):
+        return 4
 
 
 class Survey(Action):
@@ -76,6 +82,9 @@ class Survey(Action):
                 break
         return count == self.occurrences
 
+    def cost(self):
+        return 2
+
 
 class TheoryReveal(Action):
     def __init__(self, sector: int, planet: Planet, correct: bool):
@@ -94,6 +103,9 @@ class TheoryReveal(Action):
     def is_valid_state(self, state: BoardState):
         return (state.sectors[self.sector - 1].appears_as(self.planet)) ^ (not self.correct)
 
+    def cost(self):
+        return 0
+
 
 class TheoryPhase(Action):
     def __init__(self, own_theories: list[Theory], others_guessed_sectors: list[int]):
@@ -101,6 +113,41 @@ class TheoryPhase(Action):
         self.own_theories = own_theories
         self.others_guessed_sectors = others_guessed_sectors
         return
+
+    def cost(self):
+        return 0
+
+
+class GuessPlanetX(Action):
+    def __init__(self, sector: int, before: Planet, after: Planet, correct=True):
+        super().__init__()
+        self.sector = sector
+        self.before = before
+        self.after = after
+        self.correct = correct
+        return
+
+    def encode_in_clingo(self) -> str:
+        if self.correct:
+            return f":- not win_guess({self.sector}, {self.before}, {self.after})."
+        else:
+            return f":- win_guess({self.sector}, {self.before}, {self.after})."
+
+    def is_valid_state(self, state: BoardState):
+        return state.sectors[self.sector - 1] == Planet.PLANETX
+
+    def cost(self):
+        return 5
+
+
+class Conference(Action):
+    def __init__(self, info: Action):
+        super().__init__()
+        self.info = info
+        return
+
+    def cost(self):
+        return 0
 
 
 class AllInBandOf(Action):
@@ -121,9 +168,9 @@ class AllInBandOf(Action):
 
     def encode_in_clingo(self) -> str:
         if self.negate:
-            return f":- not not_in_band_of({self.planet}, {self.band_size})."
+            return f":- not not_all_within_n({self.planet}, {self.planet}, {self.band_size})."
         else:
-            return f":- not_in_band_of({self.planet}, {self.band_size})."
+            return f":- not_all_within_n({self.planet}, {self.planet}, {self.band_size})."
 
     def is_valid_state(self, state: BoardState):
         sectors_with_planet = [sec_n for sec_n, planet in state.iter_sectors() if planet.appears_as(self.planet)]
@@ -155,16 +202,14 @@ class WithinN(Action):
     def encode_in_clingo(self) -> str:
         if self.quantifier == "exists":
             if self.negate:
-                return f":- within_n({self.planet1}, {self.n}, {self.planet2})."
+                return f":- within_n({self.planet1}, {self.planet2}, {self.n})."
             else:
-                return f":- not within_n({self.planet1}, {self.n}, {self.planet2})."
+                return f":- not within_n({self.planet1}, {self.planet2}, {self.n})."
         elif self.quantifier == "forall":
-            s = (f"not_all_within_n({self.planet1}, {self.n}, {self.planet2}) :- "
-                 f"within_n({self.planet1}, S, {self.planet2}), S > {self.n}.")
             if self.negate:
-                return s + f"\n:- not not_all_within_n({self.planet1}, {self.n}, {self.planet2})."
+                return f"\n:- not not_all_within_n({self.planet1}, {self.planet2}, {self.n})."
             else:
-                return s + f"\n:- not_all_within_n({self.planet1}, {self.n}, {self.planet2})."
+                return f"\n:- not_all_within_n({self.planet1}, {self.planet2}, {self.n})."
         assert False
 
     def is_valid_state(self, state: BoardState):
@@ -249,17 +294,18 @@ class InConsecutiveSectors(Action):
     You know there are asteroids in sectors 9 and 12.
     Then you research a topic that reveals, “All asteroids are in consecutive sectors.”
     This means the other asteroids must be in sectors 10 and 11."""
-    def __init__(self, planet: Planet, negate=False):
+    def __init__(self, planet: Planet, n=None, negate=False):
         super().__init__()
         self.planet = planet
         self.negate = negate
+        self.n = self.PLANET_COUNTS[planet] if n is None else n
         return
 
     def encode_in_clingo(self) -> str:
         if self.negate:
-            return f":- consecutive({self.planet})."
+            return f":- consecutive({self.planet}, {self.n}, _)."
         else:
-            return f":- not consecutive({self.planet})."
+            return f":- not consecutive({self.planet}, {self.n}, _)."
 
     def is_valid_state(self, state: BoardState):
         # Build a binary array indicating where the planet appears (actual placement)
@@ -356,6 +402,9 @@ class GameState:
         self.dont_guess_sectors = []
         self.sectors_no_1st_bonus = set()
         self.sectors: SectorStats = {}
+        self.player_sector = 1
+        self.available_theory_tokens = {}
+        self.targets_available = 2
 
         self.process_information(actions)
         #self.update_possible_board_states()
@@ -363,20 +412,39 @@ class GameState:
         return
 
     def process_information(self, actions: list[Action]):
-        # register which theories are still valid to guess, etc (from the list of information)
+        self.available_theory_tokens = {
+            Planet.DWARF: 4,
+            Planet.ASTEROID: 4,
+            Planet.COMET: 2,
+            Planet.CLOUD: 2,
+        }
+
+        own_theories = set()
         for action in actions:
+            self.player_sector += action.cost()
             if isinstance(action, TheoryReveal):
                 if action.correct:
                     self.dont_guess_sectors.append(action.sector)
+                elif (action.sector, action.planet) in own_theories:    # wrong theories advance player pawn
+                    self.player_sector += 1
             elif isinstance(action, TheoryPhase):
                 guessed_sectors = [sector for sector, p in action.own_theories]
+                own_theories.update(action.own_theories)
+                for sector, planet in action.own_theories:
+                    self.available_theory_tokens[planet] -= 1
+
                 self.dont_guess_sectors.extend(guessed_sectors)
                 self.sectors_no_1st_bonus.update(
                     sector for sector in action.others_guessed_sectors
                     if sector not in guessed_sectors
                 )
                 continue
+            elif isinstance(action, Target):
+                self.targets_available -= 1
+            elif isinstance(action, Conference):
+                action = action.info
             self.information.append(action)
+        self.player_sector = (self.player_sector - 1) % 18 + 1
         return
 
     def new_information(self, info: Action):
@@ -403,6 +471,8 @@ class GameState:
 
         if print_time:
             print(f"{len(self.boards)} possible board configurations found in {time.time() - start:.2f} seconds.")
+        if len(self.boards) == 0:
+            raise ValueError("No possible board configurations found. Check the information provided for contradictions.")
         return self.boards
 
     def update_possible_board_states(self, new_info: Action = None):
@@ -451,12 +521,14 @@ class GameState:
             d[g] = d.get(g, 0) + 1
 
         for pair in list(d.keys()):
-            d[pair] = round(d[pair] / len(win_guesses), ndigits=2)
+            d[pair] = d[pair] / len(win_guesses)
 
         sorted_win_guesses = sorted(d.items(), key=lambda x: x[1], reverse=True)
         return sorted_win_guesses
 
     def best_target_sectors(self):
+        if self.targets_available == 0:
+            return []
         targets = {}
         for sec_n, sector in self.sectors.items():
             if sec_n in self.dont_guess_sectors:
@@ -477,6 +549,46 @@ class GameState:
         sorted_targets = sorted(targets.items(), key=lambda x: x[1], reverse=True)
         return sorted_targets
 
+    def best_survey_sectors(self):
+        # TODO maybe consider smaller surveys with higher cost but with higher entropy
+        best_surveys = {}
+        for planet in [Planet.DWARF, Planet.ASTEROID, Planet.CLOUD, Planet.EMPTY]:
+            for s in range(0, 3):
+                start = (self.player_sector-1 + s) % 18 + 1
+                for e in range(start+7-1, self.player_sector+9):
+                    end = (e-1) % 18 + 1
+                    best_surveys[(start, end, planet)] = self._survey_entropy(start, end, planet)
+
+        comet_spots = [2,3,5,7,11,13,17]
+        for s in range(0, 3):
+            start = (self.player_sector-1 + s) % 18 + 1
+            if start not in comet_spots:
+                continue
+            for e in range(start + 7 - 1, self.player_sector+9):
+                end = (e-1) % 18 + 1
+                if end not in comet_spots:
+                    continue
+                best_surveys[(start, end, planet)] = self._survey_entropy(start, end, planet)
+
+        return sorted(best_surveys.items(), key=lambda x: x[1], reverse=True)
+
+    def _survey_entropy(self, start, end, planet):
+        counts = {}
+        for state in self.boards:
+            count = 0
+            for i in range(start - 1, end):
+                sec_n = i % 18
+                if state.sectors[sec_n].appears_as(planet):
+                    count += 1
+            counts[count] = counts.get(count, 0) + 1
+
+        total = sum(counts.values())
+        probs = {count: freq / total for count, freq in counts.items()}
+
+        # calculate the entropy of this distribution
+        entropy = -sum(p * math.log2(p) for p in probs.values() if p > 0)
+        return entropy
+
     def best_theory_guesses(self, turn_cost=2):
         # suggest the best theories (expected value based on reward and turn cost)
         rewards = {
@@ -491,7 +603,7 @@ class GameState:
             if sec_n in self.dont_guess_sectors:
                 continue
             for planet, prob in sec.items():
-                if planet not in rewards:
+                if planet not in rewards or self.available_theory_tokens[planet] == 0:
                     continue
                 reward = rewards[planet] + (0 if sec_n in self.sectors_no_1st_bonus else 1)
                 cost = prob * reward - (1 - prob) * turn_cost
@@ -577,9 +689,12 @@ def pretty_print_stats(game: GameState, top_n=10):
     sorted_guesses = game.best_final_guesses()
     sorted_theories = game.best_theory_guesses()
     best_targets = game.best_target_sectors()
+    best_surveys = game.best_survey_sectors()
 
     print(f"Statistics collected in {time.time() - start:.2f}s")
     #print(f"Possible board configurations: {len(game.boards)}\n")
+
+    print(f"Player is in sector {game.player_sector}\n")
 
     print("Top theory suggestions:")
     for (sec_n, planet), utility in sorted_theories[:top_n]:
@@ -593,7 +708,12 @@ def pretty_print_stats(game: GameState, top_n=10):
 
     print("Top target sectors:")
     for sec_n, entropy in best_targets[:top_n]:
-        print(f"  S{sec_n:02d}: {entropy:.3f} bits")
+        print(f"  S{sec_n:02d}: {entropy:.3f} bits (cost=4)")
+    print()
+
+    print("Top survey suggestions:")
+    for (start, end, planet), entropy in best_surveys[:top_n]:
+        print(f"  S{start:02d}-S{end:02d}: {planet} -> {entropy:.3f} bits (cost=2)")
     print()
 
     print("Best final guesses:")
@@ -601,6 +721,8 @@ def pretty_print_stats(game: GameState, top_n=10):
         print(f"  {g} ({prob*100:.2f}%)")
     if len(sorted_guesses) > top_n:
         print("  ...")
+
+    return
 
 
 def main():

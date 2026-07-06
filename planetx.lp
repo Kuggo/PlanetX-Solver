@@ -84,15 +84,10 @@ opposite(O1, O2) :- at(S1, O1), at(S2, O2), opposite_sector(S1, S2).
 at(S, O) :- target(S, O), O != planetx. 
 1{at(S, planetx) ; at(S, empty)}1 :- target(S, empty).
 
-not_in_band_of(P, S) :- within_n(P, P, D), D > S, S=1..n_sectors/2.
+not_all_within_n(P1, P2, S) :- option(P1), option(P2), S=1..n_sectors/2, not within_n(P1, P2, S).
 
-consecutive(asteroid) :- at(S1, asteroid), at(S2, asteroid), at(S3, asteroid), cw(S1, 1, S2), cw(S2, 1, S3).
-consecutive(cloud) :- adjacent(cloud, cloud).
-consecutive(commet) :- adjacent(commet, commet).
-consecutive(empty) :-
-    at(S1, asteroid), at(S2, asteroid), at(S3, asteroid), at(S4, asteroid), at(S5, asteroid),
-    cw(S1, 1, S2), cw(S2, 1, S3), cw(S3, 1, S4), cw(S4, 1, S5).
-% dwarfs cannot be all adjacent, so they are not encoded
+consecutive(P, 1, S) :- at(S, P).
+consecutive(P, N, S) :- consecutive(P, N-1, S), at(S2, P), cw(S, N-1, S2).
 
 
 #show at/2.
